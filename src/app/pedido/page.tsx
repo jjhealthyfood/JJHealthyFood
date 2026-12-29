@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { createClient } from "@/lib/supabase/server";
 import { listarOpcionesMenu, listarExtrasConfig } from "@/models/menu.model";
 import { listarSedesActivas } from "@/models/sedes.model";
+import { stripeEnabled } from "@/lib/stripe/checkout";
 import { PedidoWizard } from "@/components/pedido/pedido-wizard";
 
 export const metadata: Metadata = {
@@ -28,6 +29,7 @@ export default async function PedidoPage() {
 
   return (
     <PedidoWizard
+      paymentEnabled={stripeEnabled()}
       proteinas={proteinas}
       carbohidratos={carbohidratos}
       vegetales={vegetales}
