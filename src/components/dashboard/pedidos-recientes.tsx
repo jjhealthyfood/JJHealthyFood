@@ -181,10 +181,14 @@ export function PedidosRecientes({
                       </div>
                     </td>
                     <td className="px-6 py-5">
-                      <PrecioEditor
-                        pedidoId={pedido.id}
-                        precioInicial={pedido.precio_total}
-                      />
+                      {pedido.stripe_paid_at ? (
+                        <div>
+                          <p className="font-semibold text-on-surface">${Number(pedido.precio_total).toFixed(2)}</p>
+                          <span className="text-xs font-semibold text-green-700">Pagado con Stripe</span>
+                        </div>
+                      ) : (
+                        <PrecioEditor pedidoId={pedido.id} precioInicial={pedido.precio_total} />
+                      )}
                       {pedido.descuento_pct > 0 && (
                         <span className="inline-flex items-center gap-1 mt-1 bg-secondary text-on-secondary text-xs font-bold px-2.5 py-1 rounded-full shadow-sm">
                           <Tag size={11} />
@@ -235,10 +239,14 @@ export function PedidosRecientes({
                 </div>
                 <div className="flex justify-between items-center border-t border-outline-variant/20 pt-3">
                   <div>
-                    <PrecioEditor
-                      pedidoId={pedido.id}
-                      precioInicial={pedido.precio_total}
-                    />
+                    {pedido.stripe_paid_at ? (
+                        <div>
+                          <p className="font-semibold text-on-surface">${Number(pedido.precio_total).toFixed(2)}</p>
+                          <span className="text-xs font-semibold text-green-700">Pagado con Stripe</span>
+                        </div>
+                      ) : (
+                        <PrecioEditor pedidoId={pedido.id} precioInicial={pedido.precio_total} />
+                      )}
                     {pedido.descuento_pct > 0 && (
                       <span className="inline-block mt-1 bg-secondary-container/40 text-on-secondary-container text-[10px] font-bold px-2 py-0.5 rounded-full">
                         {pedido.descuento_pct}% off
