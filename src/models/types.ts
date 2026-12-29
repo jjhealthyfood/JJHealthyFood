@@ -21,6 +21,7 @@ export type Pedido = {
   estado: EstadoPedido;
   modo: ModoPedido;
   precio_total: number;
+  stripe_paid_at?: string | null;
   notas: string | null;
   tipo_entrega: TipoEntrega;
   sede_nombre: string | null;
