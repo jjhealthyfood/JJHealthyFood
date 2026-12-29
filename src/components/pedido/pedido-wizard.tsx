@@ -293,6 +293,7 @@ function ResumenParcial({
 }
 
 export function PedidoWizard({
+  paymentEnabled = false,
   proteinas,
   carbohidratos,
   vegetales,
@@ -303,6 +304,7 @@ export function PedidoWizard({
   extrasConfig,
   platos = [],
 }: {
+  paymentEnabled?: boolean;
   proteinas: OpcionMenu[];
   carbohidratos: string[];
   vegetales: string[];
@@ -480,7 +482,7 @@ export function PedidoWizard({
     // Open the tab right away (synchronously, inside the click) so the
     // browser doesn't block it as a popup; the real WhatsApp URL is
     // assigned once the server responds.
-    const ventana = window.open("", "_blank");
+    const ventana = paymentEnabled ? null : window.open("", "_blank");
 
     const fechaEntregaReal = proximaFecha(
       diaEntrega === "domingo" ? 0 : 1,
@@ -530,10 +532,12 @@ export function PedidoWizard({
       );
       if (resultado.success) {
         setEnviado(true);
-        if (ventana) {
-          ventana.location.href = resultado.whatsappUrl;
-        } else {
-          window.location.href = resultado.whatsappUrl;
+        if (resultado.checkoutUrl) {
+          ventana?.close();
+          window.location.assign(resultado.checkoutUrl);
+        } else if (resultado.whatsappUrl) {
+          if (ventana) ventana.location.href = resultado.whatsappUrl;
+          else window.location.assign(resultado.whatsappUrl);
         }
       } else if (resultado.esDuplicado) {
         ventana?.close();
@@ -707,10 +711,10 @@ export function PedidoWizard({
           >
             <Send size={18} />
             {enviando
-              ? "Sending..."
+              ? paymentEnabled ? "Opening secure checkout..." : "Sending..."
               : enviado
-                ? "Done! Check the WhatsApp tab"
-                : "Send order via WhatsApp"}
+                ? paymentEnabled ? "Redirecting to Stripe..." : "Done! Check the WhatsApp tab"
+                : paymentEnabled ? "Pay securely with Stripe" : "Send order via WhatsApp"}
           </button>
         )}
       </div>
@@ -1723,7 +1727,7 @@ function PasoResumen({
           Your order summary
         </h2>
         <p className="text-on-surface-variant font-sans text-sm mt-1">
-          Review everything before sending it via WhatsApp. Tap any card to
+          Review everything before confirming your order. Tap any card to
           edit it.
         </p>
       </div>
@@ -2041,9 +2045,9 @@ const PASOS_COMO_FUNCIONA = [
       "Pick a pickup spot or enter your delivery address, for Sunday or Monday. Orders are open Tuesday through Friday 6pm for that week.",
   },
   {
-    titulo: "Confirm on WhatsApp & you're set",
+    titulo: "Confirm your order & you're set",
     descripcion:
-      "We send your confirmation instantly. Grab it at your pickup spot, or we'll bring it to you.",
+      "Complete your order, then grab it at your pickup spot or we’ll bring it to you.",
   },
 ];
 
