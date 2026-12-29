@@ -2,6 +2,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { stripeEnabled, startStripeCheckout } from "@/lib/stripe/checkout";
 import { crearPedido } from "@/models/pedidos.model";
 import { crearComidasPedido } from "@/models/comidas-pedido.model";
 import { obtenerConfiguracion } from "@/models/configuracion.model";
@@ -30,7 +31,7 @@ export type ClientaEncontrada = {
 };
 
 export type ResultadoEnvioPedido =
-  | { success: true; whatsappUrl: string }
+  | { success: true; whatsappUrl?: string; checkoutUrl?: string }
   | {
       success: false;
       error: string;
@@ -325,11 +326,14 @@ export async function enviarPedido(
   codigoDescuento = ""
 ): Promise<ResultadoEnvioPedido> {
   console.log("=== INICIO ENVIAR PEDIDO ===");
-  console.log("Datos entrega:", datosEntrega);
+
   console.log("Modo:", modo);
   console.log("Comidas:", comidas.length);
 
-  if (comidas.length < 1) {
+  if (!Array.isArray(comidas) || comidas.length < 1 || comidas.length > 250 ||
+      !["racion", "macro"].includes(modo) || !["domingo", "lunes"].includes(datosEntrega.dia_entrega) ||
+      !["pickup", "delivery"].includes(datosEntrega.tipo_entrega) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(datosEntrega.fecha_entrega)) {
     console.log("Error: No hay comidas");
     return { success: false, error: "Choose at least one meal." };
   }
@@ -432,29 +436,33 @@ export async function enviarPedido(
       listarOpcionesMenu(supabase),
       listarExtrasConfig(supabase),
     ]);
-    const subtotalServidor = comidas.reduce(
-      (suma, c) => suma + precioComidaServidor(c, modo, opcionesMenu, extrasConfig),
-      0
-    );
-    const subtotalCliente = comidas.reduce((suma, c) => suma + c.precio, 0);
-    // Si el cliente envio precios diferentes a los del servidor, usar los del
-    // servidor (protege contra manipulacion). Se permite una diferencia minima
-    // de $0.01 por redondeo de punto flotante.
-    const subtotal = Math.abs(subtotalServidor - subtotalCliente) < 0.02
-      ? subtotalCliente
-      : subtotalServidor;
-    // Actualizar precios de cada comida con los valores del servidor para el
-    // mensaje de WhatsApp y el guardado en BD.
-    const comidasConPreciosCorrectos = comidas.map((c) => ({
+    if (comidas.some(c => !c || typeof c.proteina !== "string" ||
+      typeof c.carbohidrato !== "string" || typeof c.es_desayuno !== "boolean" ||
+      [c.gramos_proteina, c.gramos_carbohidrato].some(g => g !== null &&
+        (typeof g !== "number" || !Number.isFinite(g) || g < 0 || g > 99999.9)) ||
+      (c.extra && (c.es_desayuno || (!c.carbohidrato && !c.vegetal && opcionesMenu.some(o => o.categoria === "plato" && o.nombre === c.proteina)) || typeof c.extra !== "string" || c.extra.split(", ").some(nombre =>
+        !opcionesMenu.some(o => o.nombre === nombre && !o.excluido_extra &&
+          ["proteina", "carbohidrato", "vegetal"].includes(o.categoria))))))) {
+      return { success: false, error: "Some meal selections are invalid. Please review your order." };
+    }
+    // Never trust prices received from the browser.
+    const comidasConPreciosCorrectos = comidas.map((c, i) => ({
       ...c,
-      precio: precioComidaServidor(c, modo, opcionesMenu, extrasConfig),
+      numero_comida: i + 1,
+      precio: Math.round(precioComidaServidor(c, modo, opcionesMenu, extrasConfig) * 100) / 100,
     }));
+    if (comidasConPreciosCorrectos.some(c => !Number.isFinite(c.precio) || c.precio <= 0)) {
+      return { success: false, error: "One or more meal prices are invalid. Please refresh your menu." };
+    }
+    const subtotal = comidasConPreciosCorrectos.reduce((sum, c) => sum + c.precio, 0);
     const descuentoPct = await validarCodigoDescuento(supabase, codigoDescuento);
-    const total = subtotal - (subtotal * descuentoPct) / 100;
-    console.log("Subtotal (servidor):", subtotalServidor, "Subtotal (cliente):", subtotalCliente, "Usando:", subtotal, "Descuento:", descuentoPct, "Total:", total);
+    const total = Math.round(subtotal * (100 - descuentoPct)) / 100;
+    if (!Number.isInteger(descuentoPct) || descuentoPct < 0 || descuentoPct > 100 || !Number.isFinite(total) || total < 0) {
+      return { success: false, error: "Invalid order total." };
+    }
 
     console.log("Creando pedido...");
-    const pedido = await crearPedido(supabase, {
+    const datosPedido = {
       clienta_id: clientaId as string,
       dia_entrega: datosEntrega.dia_entrega,
       fecha_entrega: datosEntrega.fecha_entrega,
@@ -470,7 +478,15 @@ export async function enviarPedido(
           : undefined,
       descuento_pct: descuentoPct,
       codigo_descuento: descuentoPct > 0 ? codigoDescuento.trim() : undefined,
-    });
+    };
+    if (stripeEnabled()) {
+      if (total < 0.5) return { success: false, error: "The order total must be at least $0.50." };
+      const checkoutUrl = await startStripeCheckout(
+        datosPedido, comidasConPreciosCorrectos, Math.round(total * 100)
+      );
+      return { success: true, checkoutUrl };
+    }
+    const pedido = await crearPedido(supabase, datosPedido);
 
     console.log("Pedido creado:", pedido.id);
 
@@ -503,7 +519,8 @@ export async function enviarPedido(
     return { success: true, whatsappUrl };
   } catch (e) {
     console.error("=== ERROR AL CREAR PEDIDO ===");
-    console.error("Error:", e);
+    if (e instanceof Error && e.message.includes("CAPACITY_REACHED")) return { success: false, error: "This weekend’s meal capacity has been reached." };
+    console.error("Order creation failed", e instanceof Error ? e.name : "Database error");
     return { success: false, error: "We couldn't create your order. Please try again." };
   }
 }
